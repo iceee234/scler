@@ -91,7 +91,10 @@ if exist "%ZIP_FILE%" (
 
 
 :: Reset update counters on success
-powershell -Command "$cfg = Get-Content '%SCRIPT_DIR%\SCLER.cfg' -Encoding UTF8 -Raw; ..."
+set "CFG_FILE=%SCRIPT_DIR%\SCLER.cfg"
+if exist "%CFG_FILE%" (
+    powershell -Command "$cfg = Get-Content '%CFG_FILE%' -Encoding UTF8 -Raw; $cfg = $cfg -replace 'UPDATE_ATTEMPTS=.*', 'UPDATE_ATTEMPTS=0' -replace 'UPDATE_FAILED=.*', 'UPDATE_FAILED=0'; [System.IO.File]::WriteAllText('%CFG_FILE%', $cfg, [System.Text.Encoding]::UTF8)" >nul 2>&1
+)
 
 echo.
 echo Done. This window will close in 5 seconds...
