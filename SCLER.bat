@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-echo SCLER v1.19
+echo SCLER v1.20
 
 if /i "%~1"=="-?" goto :help
 if /i "%~1"=="-h" goto :help
@@ -10,7 +10,7 @@ goto :main
 :help
 cls
 echo =======================================================================================================
-echo SCLER - SC Localization Enhancer Russian v1.19
+echo SCLER - SC Localization Enhancer Russian v1.20
 echo =======================================================================================================
 echo.
 echo Usage: SCLER.bat [source_file] [options]
@@ -156,6 +156,8 @@ set "CFG_COLOR_TAGS_GREEN="
 set "CFG_COLOR_TAGS_YELLOW="
 set "CFG_COLOR_TAGS_RED="
 set "CFG_USE_AUTO_UPDATE="
+set "CFG_USE_LOG_PARSING="
+set "CFG_RECEIPTS_ACCOUNT_ID="
 
 set "FOUND_USE_RP_AWARD_TAG=0"
 set "FOUND_USE_SPP_TAG=0"
@@ -171,6 +173,8 @@ set "FOUND_COLOR_TAGS_BLUE=0"
 set "FOUND_USE_AUTO_UPDATE=0"
 set "FOUND_UPDATE_ATTEMPTS=0"
 set "FOUND_UPDATE_FAILED=0"
+set "FOUND_USE_LOG_PARSING=0"
+set "FOUND_RECEIPTS_ACCOUNT_ID=0"
 
 for /f "usebackq tokens=1,* delims==" %%a in ("!CONFIG_FILE!") do (
     set "CFG_KEY=%%a"
@@ -244,6 +248,14 @@ for /f "usebackq tokens=1,* delims==" %%a in ("!CONFIG_FILE!") do (
         if /i "!CFG_KEY!"=="LIVE_PATH" (
             set "CFG_LIVE_PATH=!CFG_VAL!"
         )
+        if /i "!CFG_KEY!"=="USE_LOG_PARSING" (
+            if "!CFG_VAL: =!"=="1" (set "CFG_USE_LOG_PARSING=1") else (set "CFG_USE_LOG_PARSING=0")
+            set "FOUND_USE_LOG_PARSING=1"
+        )
+        if /i "!CFG_KEY!"=="RECEIPTS_ACCOUNT_ID" (
+            set "CFG_RECEIPTS_ACCOUNT_ID=!CFG_VAL: =!"
+            set "FOUND_RECEIPTS_ACCOUNT_ID=1"
+        )
     )
 )
 
@@ -257,6 +269,16 @@ if "!FOUND_USE_STAR!"=="0" (
     echo # Use STAR for automatic global.ini download >>"!CONFIG_FILE!"
     echo USE_STAR=1 >>"!CONFIG_FILE!"
     set "CFG_USE_STAR=1"
+)
+if "!FOUND_USE_LOG_PARSING!"=="0" (
+    echo # Log parsing ^(1 = enabled, 0 = disabled^) >>"!CONFIG_FILE!"
+    echo USE_LOG_PARSING=1 >>"!CONFIG_FILE!"
+    set "CFG_USE_LOG_PARSING=1"
+)
+if "!FOUND_RECEIPTS_ACCOUNT_ID!"=="0" (
+    echo # Receipts account ID ^(active profile^) >>"!CONFIG_FILE!"
+    echo RECEIPTS_ACCOUNT_ID= >>"!CONFIG_FILE!"
+    set "CFG_RECEIPTS_ACCOUNT_ID="
 )
 if "!FOUND_USE_AUTO_UPDATE!"=="0" (
     echo # Auto update ^(1 = enabled, 0 = disabled^) >>"!CONFIG_FILE!"
@@ -340,10 +362,12 @@ set "USE_COLOR_TAGS=!CFG_USE_COLOR_TAGS!"
 set "USE_USER_NOTES=!CFG_USE_USER_NOTES!"
 set "USE_USER_DICT=!CFG_USE_USER_DICT!"
 set "USE_STAR=!CFG_USE_STAR!"
+set "USE_LOG_PARSING=!CFG_USE_LOG_PARSING!"
 set "USE_AUTO_UPDATE=!CFG_USE_AUTO_UPDATE!"
 set "USE_MINING=!CFG_USE_MINING!"
 set "USE_CARGO_TITLES=!CFG_USE_CARGO_TITLES!"
 set "TITLE_FORMAT=!CFG_TITLE_FORMAT!"
+set "RECEIPTS_ACCOUNT_ID=!CFG_RECEIPTS_ACCOUNT_ID!"
 
 
 :: Validate TITLE_FORMAT
@@ -450,7 +474,7 @@ if not errorlevel 1 (
             pause
             exit /b 1
         )
-	powershell -Command "$cfg = Get-Content '!CONFIG_FILE!' -Encoding UTF8 -Raw; $a = 0; if ($cfg -match 'UPDATE_ATTEMPTS=(\d+)') { $a = [int]$matches[1] }; $a++; $cfg = $cfg -replace 'UPDATE_ATTEMPTS=.*', ('UPDATE_ATTEMPTS=' + $a); if ($a -ge 3) { if ($cfg -notmatch 'UPDATE_FAILED=') { $cfg += \"`nUPDATE_FAILED=1\" } else { $cfg = $cfg -replace 'UPDATE_FAILED=.*', 'UPDATE_FAILED=1' } }; [System.IO.File]::WriteAllText('!CONFIG_FILE!', $cfg, [System.Text.Encoding]::UTF8)" >nul 2>&1
+        powershell -Command "$cfg = Get-Content '!CONFIG_FILE!' -Encoding UTF8 -Raw; $a = 0; if ($cfg -match 'UPDATE_ATTEMPTS=(\d+)') { $a = [int]$matches[1] }; $a++; $cfg = $cfg -replace 'UPDATE_ATTEMPTS=.*', ('UPDATE_ATTEMPTS=' + $a); if ($a -ge 3) { if ($cfg -notmatch 'UPDATE_FAILED=') { $cfg += \"`nUPDATE_FAILED=1\" } else { $cfg = $cfg -replace 'UPDATE_FAILED=.*', 'UPDATE_FAILED=1' } }; [System.IO.File]::WriteAllText('!CONFIG_FILE!', $cfg, [System.Text.Encoding]::UTF8)" >nul 2>&1
         echo This window will close in 3 seconds...
         timeout /t 3 /nobreak >nul
         powershell -Command "Start-Process '!SCRIPT_DIR!\_updater.bat'"
@@ -843,15 +867,25 @@ if not exist "!GLOBAL_INI!" (
 )
 
 :: ---------- Run scler.ps1 ----------
-powershell -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\scler.ps1" -file1 "%GLOBAL_INI%" -file2 "%CONTRACTS_FILE%" -ordnancePath "%ORDNANCE_FILE%" -miningPath "%MINING_FILE%" -useColorTags %USE_COLOR_TAGS% -useRpAwardTag %USE_RP_AWARD_TAG% -useSppTag %USE_SPP_TAG% -useUserNotes %USE_USER_NOTES% -useMining %USE_MINING% -colorBlue "%COLOR_TAGS_BLUE%" -colorGreen "%COLOR_TAGS_GREEN%" -colorYellow "%COLOR_TAGS_YELLOW%" -colorRed "%COLOR_TAGS_RED%" -titleFormat "!TITLE_FORMAT!" -useCargoTitles !USE_CARGO_TITLES! -useUserDict !USE_USER_DICT! -customOnly !CUSTOM_ONLY!
+powershell -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\scler.ps1" -file1 "%GLOBAL_INI%" -file2 "%CONTRACTS_FILE%" -ordnancePath "%ORDNANCE_FILE%" -miningPath "%MINING_FILE%" -useColorTags %USE_COLOR_TAGS% -useRpAwardTag %USE_RP_AWARD_TAG% -useSppTag %USE_SPP_TAG% -useUserNotes %USE_USER_NOTES% -useMining %USE_MINING% -colorBlue "%COLOR_TAGS_BLUE%" -colorGreen "%COLOR_TAGS_GREEN%" -colorYellow "%COLOR_TAGS_YELLOW%" -colorRed "%COLOR_TAGS_RED%" -titleFormat "!TITLE_FORMAT!" -useCargoTitles !USE_CARGO_TITLES! -useUserDict !USE_USER_DICT! -customOnly !CUSTOM_ONLY! -receiptsAccountId "!RECEIPTS_ACCOUNT_ID!" -useLogParsing !USE_LOG_PARSING!
 if errorlevel 1 echo Error: PowerShell error occurred.
 
 :: ---------- Cleanup ----------
-if exist "%CONTRACTS_FILE%" del "%CONTRACTS_FILE%" 2>nul
+::if exist "%CONTRACTS_FILE%" del "%CONTRACTS_FILE%" 2>nul
 if exist "%ORDNANCE_FILE%" del "%ORDNANCE_FILE%" 2>nul
 if exist "!MINING_FILE!" del "!MINING_FILE!" 2>nul
 attrib +h "!SCRIPT_DIR!\_updater.bat" >nul 2>&1
 echo Done.
+
+:: ---------- Run receipts parser ----------
+if "%USE_LOG_PARSING%"=="1" if "%CUSTOM_ONLY%"=="0" if "%RESTORE_MODE%"=="0" if "%PICK_PATH%"=="0" (
+    if not exist "!SCRIPT_DIR!\scler_receipts.ps1" (
+        echo Warning: scler_receipts.ps1 not found. Log processing skipped. Results will be incomplete.
+    ) else (
+        echo Starting log parser...
+        start "" powershell -ExecutionPolicy Bypass -File "!SCRIPT_DIR!\scler_receipts.ps1"
+    )
+)
 
 :: ---------- Launch RSI Launcher ----------
 if "!USE_STAR!"=="1" if defined LAUNCHER_PATH (

@@ -150,3 +150,15 @@ $locCargoFrom        = [System.Text.Encoding]::UTF8.GetString([System.Convert]::
 $locCargoTo          = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('0JI='))
 $locCargoChain       = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('0KbQldCf0J7Qp9Ca0JAg0J/QldCg0JXQktCe0JfQntCa'))
 $locCargoRound       = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('0JrQoNCj0JPQntCS0JDQryDQn9CV0KDQldCS0J7Ql9Ca0JA='))
+$locReceiptsAccount  = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('0KDQtdGG0LXQv9GC0Ysg0LTQu9GPINCw0LrQutCw0YPQvdGC0LA6'))
+$locReceiptsNoProfile = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('0KDQtdGG0LXQv9GC0YsgKNC/0YDQvtGE0LjQu9GMINC90LUg0L7Qv9GA0LXQtNC10LvRkdC9KQ=='))
+$locRpAwarded        = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('0KDQtdC/0YPRgtCw0YbQuNGPINC30LAg0LLRi9C/0L7Qu9C90LXQvdC40LU='))
+$locRpAwardedDiff    = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('0KDQtdC/0YPRgtCw0YbQuNGPINC30LAg0LLRi9C/0L7Qu9C90LXQvdC40LUgKNC/0L4g0YHQu9C+0LbQvdC+0YHRgtC4KTo='))
+
+# Blueprint name map: contracts.ini name -> global.ini name
+$blueprintNameMap = @{
+    'GOLEM MC-4 Ore Pod'             = 'Контейнер для руды GOLEM MC-4'
+    'MISC Enhanced Ore Pod'          = 'Контейнер для руды MISC Enhanced'
+    'BlueFlame Racing Flight Suit'   = 'Neutrino Racing Flight Suit BlueFlame'
+    'WhiteHot Racing Flight Suit'    = 'Neutrino Racing Flight Suit WhiteHot'
+}

@@ -17,9 +17,11 @@ param(
     $titleFormat = '1',
     $useCargoTitles = '1',
     $useUserDict = '0',
-    $customOnly = '0'
+    $customOnly = '0',
+    $receiptsAccountId = '',
+    $useLogParsing = '1'
 )
-Write-Host "scler.ps1 v1.19"
+Write-Host "scler.ps1 v1.20"
 
 $useColorTags = $useColorTags -eq '1'
 $useRpAwardTag = $useRpAwardTag -eq '1'
@@ -29,6 +31,7 @@ $useCargoTitles = $useCargoTitles -eq '1'
 $useUserDict = $useUserDict -eq '1'
 $useMining = $useMining -eq '1'
 $customOnly = $customOnly -eq '1'
+$useLogParsing = $useLogParsing -eq '1'
 $titleFormat = $titleFormat.Trim()
 
 $transTablesFile = Join-Path $PSScriptRoot 'scler_tables.ps1'
@@ -162,8 +165,9 @@ foreach ($line in $lines) {
         }
     }
     if (-not $isWeapon) { continue }
-    if (-not $weaponSizeTable.ContainsKey($value)) {
-        $weaponSizeTable[$value] = $size
+    $valueClean = $value -replace '\s*\(S\d\)$', ''
+    if (-not $weaponSizeTable.ContainsKey($valueClean)) {
+        $weaponSizeTable[$valueClean] = $size
     }
 }
 
@@ -260,6 +264,44 @@ function Translate-ItemTypes {
     return $newText
 }
 
+function Add-BlueprintMarker {
+    param([string]$Value, [hashtable]$ReceiptsSet)
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+    if ($ReceiptsSet.Count -eq 0) { return $Value }
+
+    $markers = @('<EM4>Доступные чертежи', '<EM4>Множественные пулы чертежей')
+    $idx = -1
+    foreach ($m in $markers) {
+        $i = $Value.IndexOf($m)
+        if ($i -ge 0) { $idx = $i; break }
+    }
+    if ($idx -lt 0) { return $Value }
+
+    $head = $Value.Substring(0, $idx)
+    $tail = $Value.Substring($idx)
+
+    $parts = $tail -split '\\n'
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+        $part = $parts[$i]
+        if ($part -match '^- (.+?)(\s*\[(?:\+|-)\])?$') {
+            $name = $Matches[1].Trim()
+            if ($blueprintNameMap.ContainsKey($name)) { $name = $blueprintNameMap[$name] }
+            $nameKey = ($name -replace '\s*\([^)]*\)$', '').Trim().ToLowerInvariant() -replace "['""]", '' -replace '\u00A0', ' '
+            if ($nameKey) { $null = $script:blueprintUniqueSet.Add($nameKey) }
+            if ($ReceiptsSet.ContainsKey($nameKey)) {
+                $marker = '[+]'
+                if ($script:blueprintReceiptsSet.Add($nameKey)) {
+                    $script:blueprintReceiptsApplied++
+                }
+            } else {
+                $marker = '[-]'
+            }
+            $parts[$i] = '   ' + $marker + ' ' + $name
+        }
+    }
+    return $head + ($parts -join '\n')
+}
+
 # --------------------------------------------------
 # Stage 1: Ordnance
 # --------------------------------------------------
@@ -347,8 +389,8 @@ if ($useColorTags) {
 $bpPattern = '<EM(\d+)>([^<]*)\[BP\](\*?)([^<]*)</EM\1>'
 $potentialPattern = '<EM(\d)>Potential Blueprints(?:\s*\(([^)]*)\))?\s*</EM\1>'
 $mbpPattern = '<EM(\d)>Multiple Blueprint Pools(?:\s*\(([^)]*)\))?\s*</EM\1>'
-$rpPatternBasic = '<EM(\d)>Reputation Awarded:\s*</EM\1>\s*([\d, /]+)'
-$rpPatternDifficulty = '<EM(\d)>Reputation Awarded \(by difficulty\):\s*</EM\1>\s*([\d, /]+)'
+$rpPatternBasic = '<EM(\d)>Reputation Awarded\s*</EM\1>((?:\\n<EM\d+>[^<]+:</EM\d+>\s*[-\d, /]+)+)'
+$rpPatternDifficulty = '<EM(\d)>Reputation Awarded \(by difficulty\)\s*</EM\1>((?:\\n<EM\d+>[^<]+:</EM\d+>\s*[-\d, /]+)+)'
 $sppPatternNew = '<EM(\d)>Scenario Progress Points Total\s+([\d,]+)\s*\|\s*(\w+)\s+([\d,]+)\s*(\(Split\))?</EM\1>'
 $sppPatternOld = '<EM(\d)>Scenario Progress Points\s+([\d,]+)(?:\s*\|\s*Scenario Progress Points\s+([\d,]+))?\s*(?:\(Split\))?</EM\1>'
 
@@ -369,11 +411,11 @@ foreach ($k in $allContracts.Keys) {
     if ($v -match $mbpPattern) {
         $stage5Dict[$k] = @{ Color = $Matches[1]; SuffixRaw = if ($Matches[2]) { $Matches[2] } else { '' }; OrigValue = $v }
     }
-    if ($v -match $rpPatternBasic) {
-        $stageRPDict[$k] = @{ Color = $Matches[1]; Type = 'basic'; Numbers = ($Matches[2].Trim() -replace ',', ' '); OrigValue = $v }
-    }
     if ($v -match $rpPatternDifficulty) {
-        $stageRPDict[$k] = @{ Color = $Matches[1]; Type = 'difficulty'; Numbers = ($Matches[2].Trim() -replace ',', ' '); OrigValue = $v }
+        $stageRPDict[$k] = @{ Color = $Matches[1]; Type = 'difficulty'; Block = $Matches[2].Trim(); OrigValue = $v }
+    }
+    elseif ($v -match $rpPatternBasic) {
+        $stageRPDict[$k] = @{ Color = $Matches[1]; Type = 'basic'; Block = $Matches[2].Trim(); OrigValue = $v }
     }
     if ($v -match $sppPatternNew) {
         $stageSPPDict[$k] = @{ Color = $Matches[1]; Total = $Matches[2]; Category = $Matches[3]; CategoryValue = $Matches[4]; Split = [bool]$Matches[5]; Type = 'category'; OrigValue = $v }
@@ -440,11 +482,32 @@ $sppAdded = 0
 $regionalVariantsAdded = 0
 $itemTypesAdded = 0
 $moduleClassesAdded = 0
+$script:blueprintReceiptsApplied = 0
+$script:blueprintUniqueSet = [System.Collections.Generic.HashSet[string]]::new()
+$script:blueprintReceiptsSet = [System.Collections.Generic.HashSet[string]]::new()
+$receiptsSet = @{}
+if ($useLogParsing -and $receiptsAccountId) {
+    $regFile = Join-Path $PSScriptRoot 'scler_receipts-registry.json'
+    if (Test-Path $regFile) {
+        try {
+            $reg = Get-Content $regFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $accProp = $reg.accounts.PSObject.Properties[$receiptsAccountId]
+            if ($accProp -and $accProp.Value.items) {
+                foreach ($it in $accProp.Value.items) {
+                    $itemName = $it
+                    if ($blueprintNameMap.ContainsKey($itemName)) { $itemName = $blueprintNameMap[$itemName] }
+                    $k = ($itemName -replace '\s*\([^)]*\)$', '').Trim().ToLowerInvariant() -replace "['""]", '' -replace '\u00A0', ' '
+                    if ($k) { $receiptsSet[$k] = $true }
+                }
+            }
+        } catch { }
+    }
+}
 
 $rusPotentialMarker = '<EM\d>' + [regex]::Escape($locPotential)
 $rusMbpMarker = [regex]::Escape($locMbp)
-$rusRpBasicMarker = [regex]::Escape($locRpBasic)
-$rusRpDiffMarker = [regex]::Escape($locRpDiff)
+$rusRpBasicMarker = [regex]::Escape($locRpAwarded)
+$rusRpDiffMarker = [regex]::Escape($locRpAwardedDiff)
 $rusSppMarker = [regex]::Escape($locSpp)
 
 # Save processed keys for Stage 5
@@ -480,11 +543,12 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             $rusBlock = $trailer -replace $potentialPattern, $rusMarker
             $rusBlock = Translate-AwardedFrom $rusBlock $rankTable $locAwardedFrom
             $rusBlock = Translate-RegionalVariants $rusBlock
-            if ($itemTypeTable.Count -gt 0) { 
+            if ($itemTypeTable.Count -gt 0) {
                 $rusLines = $rusBlock -split '\\n'
                 $rusLines = $rusLines | ForEach-Object { Translate-ItemTypes $_ $itemTypeTable $moduleByShort $moduleByFull }
                 $rusBlock = $rusLines -join '\n'
             }
+            $rusBlock = $rusBlock -replace '\\n\\n<EM4>Debug Name\(s\):</EM4>.*$', ''
             $engPbPattern = '<EM\d+>Potential Blueprints.*$'
             if ($newValue -match $engPbPattern) {
                 $newValue = $newValue -replace $engPbPattern, $rusBlock
@@ -516,11 +580,12 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
             $rusBlock = $rusBlock -replace '<EM(\d+)>Pool (\d+)</EM\1>', ('<EM$1>' + $locPool + ' $2</EM$1>')
             $rusBlock = Translate-AwardedFrom $rusBlock $rankTable $locAwardedFrom
             $rusBlock = Translate-RegionalVariants $rusBlock
-            if ($itemTypeTable.Count -gt 0) { 
+            if ($itemTypeTable.Count -gt 0) {
                 $rusLines = $rusBlock -split '\\n'
                 $rusLines = $rusLines | ForEach-Object { Translate-ItemTypes $_ $itemTypeTable $moduleByShort $moduleByFull }
                 $rusBlock = $rusLines -join '\n'
             }
+            $rusBlock = $rusBlock -replace '\\n\\n<EM4>Debug Name\(s\):</EM4>.*$', ''
             $engMbpPattern = '<EM\d+>Multiple Blueprint Pools.*$'
             if ($newValue -match $engMbpPattern) {
                 $newValue = $newValue -replace $engMbpPattern, $rusBlock
@@ -533,14 +598,13 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
         $null = $stage5Dict.Remove($key)
     }
 
-
     # --- RP ---
     if ($useRpAwardTag -and $stageRPDict.ContainsKey($key)) {
         $entry = $stageRPDict[$key]
         if ($newValue -notmatch $rusRpBasicMarker -and $newValue -notmatch $rusRpDiffMarker) {
-            $label = if ($entry.Type -eq 'basic') { $locRpBasic } else { $locRpDiff }
-            $rusBlock = '<EM' + $entry.Color + '>' + $label + '</EM' + $entry.Color + '> ' + $entry.Numbers
-            $engRpPattern = if ($entry.Type -eq 'basic') { '<EM\d+>Reputation Awarded:\s*</EM\d+>\s*[\d, /]+' } else { '<EM\d+>Reputation Awarded \(by difficulty\):\s*</EM\d+>\s*[\d, /]+' }
+            $label = if ($entry.Type -eq 'basic') { $locRpAwarded } else { $locRpAwardedDiff }
+            $rusBlock = '<EM' + $entry.Color + '>' + $label + '</EM' + $entry.Color + '>' + $entry.Block
+            $engRpPattern = if ($entry.Type -eq 'basic') { '<EM\d+>Reputation Awarded\s*</EM\d+>(?:\\n<EM\d+>[^<]+:</EM\d+>\s*[-\d, /]+)+' } else { '<EM\d+>Reputation Awarded \(by difficulty\)\s*</EM\d+>(?:\\n<EM\d+>[^<]+:</EM\d+>\s*[-\d, /]+)+' }
             if ($newValue -match $engRpPattern) {
                 $newValue = $newValue -replace $engRpPattern, $rusBlock
             } else {
@@ -587,6 +651,23 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
         $null = $modifiedLineIndices.Add($i)
     }
 }
+
+# --- Blueprint markers ---
+if ($useLogParsing -and $receiptsSet.Count -gt 0) {
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        $p = $line -split '=', 2
+        if ($p.Count -ne 2) { continue }
+        $value = $p[1]
+        if ($value -notmatch '<EM4>Доступные чертежи' -and $value -notmatch '<EM4>Множественные пулы чертежей') { continue }
+        $newValue = Add-BlueprintMarker $value $receiptsSet
+        if ($newValue -ne $value) {
+            $lines[$i] = $p[0].Trim() + '=' + $newValue
+            $null = $modifiedLineIndices.Add($i)
+        }
+    }
+}
+
 }
 
 # --------------------------------------------------
@@ -611,15 +692,16 @@ if ($weaponSizeTable.Count -gt 0) {
         $valueLines = $value -split '\\n'
         for ($j = 0; $j -lt $valueLines.Count; $j++) {
             $vline = $valueLines[$j]
-            if ($vline -match '^- ([^\(]+)$') {
-                $weaponName = $Matches[1].Trim()
+            if ($vline -match '^\s*(?:-\s+)?(?:\[(\+|-)\]\s+)?(.+?)$') {
+                $weaponName = ($Matches[2].Trim() -replace '\s*\(S\d\)$', '')
+                $markerPrefix = if ($Matches[1]) { '[' + $Matches[1] + '] ' } else { '' }
                 if ($weaponSizeTable.ContainsKey($weaponName)) {
                     $size = $weaponSizeTable[$weaponName]
-                    $valueLines[$j] = '- ' + $weaponName + ' (' + $size + ')'
-                    $modified = $true
-                    $weaponSizesAdded++
-                }
-            }
+                    $valueLines[$j] = '   ' + $markerPrefix + $weaponName + ' (' + $size + ')'
+                   $modified = $true
+                   $weaponSizesAdded++
+                   }
+              }
         }
         
         if ($modified) {
@@ -744,7 +826,8 @@ if (-not $customOnly -and $useMining) {
                 $p = $lines[$i] -split '=', 2
                 if ($p.Count -eq 2) {
                     $k = $p[0].Trim()
-                    if (-not $lineIndex.ContainsKey($k)) { $lineIndex[$k] = $i }
+                    $kBase = $k -replace ',.*$', ''
+                    if (-not $lineIndex.ContainsKey($kBase)) { $lineIndex[$kBase] = $i }
                 }
             }
             $miningMissing = @()
@@ -754,7 +837,7 @@ if (-not $customOnly -and $useMining) {
                     $p = $lines[$i] -split '=', 2
                     $newValue = $mining[$k]
                     if ($newValue -ne $p[1]) {
-                        $lines[$i] = $k + '=' + $newValue
+                        $lines[$i] = $p[0].Trim() + '=' + $newValue
                         $miningReplaced++
                         $null = $modifiedLineIndices.Add($i)
                     }
@@ -878,8 +961,14 @@ if ($useUserDict) {
 # --------------------------------------------------
 $unprocessedCount = 0
 $unprocessedData = @()
+$unprocessedExclude = @('CleanAir_', 'GFS_')
 foreach ($k in $allContracts.Keys | Sort-Object) {
     if (-not $allProcessedKeys.ContainsKey($k)) {
+        $excluded = $false
+        foreach ($ex in $unprocessedExclude) {
+            if ($k.StartsWith($ex)) { $excluded = $true; break }
+        }
+        if ($excluded) { continue }
         if ($k -match '_Desc(?:,P)?$') {
             $unprocessedData += "$k=$($allContracts[$k])"
             $unprocessedCount++
@@ -942,10 +1031,28 @@ if ($changedCount -eq 0) {
         
         if ($changedCount -gt 0) {
             $extraFrontendText = '\n' + $extraFrontend
+            $receiptsComment = ''
+            if ($receiptsAccountId -and $script:blueprintReceiptsApplied -gt 0) {
+                $accName = ''
+                $regFile = Join-Path $PSScriptRoot 'scler_receipts-registry.json'
+                if (Test-Path $regFile) {
+                    try {
+                        $reg = Get-Content $regFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                        $accProp = $reg.accounts.PSObject.Properties[$receiptsAccountId]
+                        if ($accProp) { $accName = $accProp.Value.name }
+                    } catch { }
+                }
+                if ($accName) {
+                    $receiptsComment = $locReceiptsAccount + ' ' + $accName
+                }
+            }
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($lines[$i] -match '^Frontend_PU_Version(?:,P)?=') {
                     if ($lines[$i] -notmatch [regex]::Escape($extraFrontend)) {
                         $lines[$i] = $lines[$i] + $extraFrontendText
+                    }
+                    if ($receiptsComment -and $lines[$i] -notmatch [regex]::Escape($receiptsComment)) {
+                        $lines[$i] = $lines[$i] + '\n' + $receiptsComment
                     }
                     if (($userNotesAdded -gt 0 -or $userDictApplied -gt 0) -and $lines[$i] -notmatch [regex]::Escape($locModifiedByPlayer)) {
                         $lines[$i] = $lines[$i] + ' (' + $locModifiedByPlayer + ')'
@@ -954,8 +1061,7 @@ if ($changedCount -eq 0) {
                 }
             }
             [System.IO.File]::WriteAllLines($file1, $lines, $encoding)
-        }
-        
+        }    
         if ($needBackup) {
             Write-Host "`nBackup: $backupFile"
         }
@@ -970,20 +1076,40 @@ if ($changedCount -eq 0) {
         }
         
         if ($changedCount -gt 0) {
-            if ($userNotesAdded -gt 0 -or $userDictApplied -gt 0) {
-                for ($i = 0; $i -lt $lines.Count; $i++) {
-                    if ($lines[$i] -match '^Frontend_PU_Version(?:,P)?=') {
-                        if ($lines[$i] -notmatch [regex]::Escape($locModifiedByPlayer)) {
-                            $lines[$i] = $lines[$i] + ' (' + $locModifiedByPlayer + ')'
-                        }
-                        break
+            $receiptsComment = ''
+            if ($receiptsAccountId) {
+                $accName = ''
+                $regFile = Join-Path $PSScriptRoot 'scler_receipts-registry.json'
+                if (Test-Path $regFile) {
+                    try {
+                        $reg = Get-Content $regFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                        $accProp = $reg.accounts.PSObject.Properties[$receiptsAccountId]
+                        if ($accProp) { $accName = $accProp.Value.name }
+                    } catch { }
+                }
+                if ($accName) {
+                    $receiptsComment = 'SCLER ' + $locReceiptsAccount + ' ' + $accName + ', ' + $receiptsAccountId
+                } else {
+                    $receiptsComment = 'SCLER ' + $locReceiptsAccount + ' ' + $receiptsAccountId
+                }
+            } else {
+                $receiptsComment = 'SCLER ' + $locReceiptsNoProfile
+            }
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^Frontend_PU_Version(?:,P)?=') {
+                    if ($lines[$i] -notmatch [regex]::Escape($receiptsComment)) {
+                        $lines[$i] = $lines[$i] + '\n' + $receiptsComment
                     }
+                    if (($userNotesAdded -gt 0 -or $userDictApplied -gt 0) -and $lines[$i] -notmatch [regex]::Escape($locModifiedByPlayer)) {
+                        $lines[$i] = $lines[$i] + ' (' + $locModifiedByPlayer + ')'
+                    }
+                    break
                 }
             }
             [System.IO.File]::WriteAllLines($file1, $lines, $encoding)
         }
     }
-    
+   
     Write-Host ""
     
     if ($customOnly) {
@@ -1014,10 +1140,53 @@ if ($changedCount -eq 0) {
             Write-Host "User data added:       $($userDetails -join ', ')"
         }
         Write-Host "Total processed:       $lineCount lines, $totalReplaced replacements, $changedCount modified lines"
+        if ($script:blueprintReceiptsApplied -gt 0) {
+            $accName = ''
+            if ($receiptsAccountId) {
+                $regFile = Join-Path $PSScriptRoot 'scler_receipts-registry.json'
+                if (Test-Path $regFile) {
+                    try {
+                        $reg = Get-Content $regFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                        $accProp = $reg.accounts.PSObject.Properties[$receiptsAccountId]
+                        if ($accProp) { $accName = $accProp.Value.name }
+                    } catch { }
+                }
+            }
+            if ($accName) {
+                Write-Host "User $accName ($receiptsAccountId) received $($script:blueprintReceiptsApplied) blueprint receipts"
+            } else {
+                Write-Host "User $receiptsAccountId received $($script:blueprintReceiptsApplied) blueprint receipts"
+            }
+        }
     }
     
     if ($unprocessedCount -gt 0) {
         Write-Host "`nUnprocessed contracts: $unprocessedCount (saved to $unprocessedFile)"
+    }
+}
+
+# --- Warn about new accounts ---
+if ($receiptsAccountId) {
+    $regFile = Join-Path $PSScriptRoot 'scler_receipts-registry.json'
+    if (Test-Path $regFile) {
+        try {
+            $reg = Get-Content $regFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            $accProps = $reg.accounts.PSObject.Properties
+            $otherIds = @()
+            foreach ($ap in $accProps) {
+                if ($ap.Name -ne $receiptsAccountId) {
+                    $otherName = $ap.Value.name
+                    if ($otherName) {
+                        $otherIds += "$($ap.Name) ($otherName)"
+                    } else {
+                        $otherIds += $ap.Name
+                    }
+                }
+            }
+            if ($otherIds.Count -gt 0) {
+                Write-Host "`nWarning: New account detected: $($otherIds -join ', '). Not applied to global.ini. Set account ID in SCLER.cfg to switch."
+            }
+        } catch { }
     }
 }
 

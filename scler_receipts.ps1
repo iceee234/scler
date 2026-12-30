@@ -29,7 +29,7 @@ function Save-RunLog {
 }
 
 # ---------- Console output ----------
-function Write-Info  { param([string]$m) Write-Host $m }
+function Write-Info  { param([string]$m) Write-Host $m; Write-RunLog "INFO: $m" }
 function Write-Warn2 { param([string]$m) Write-Host "Warning: $m" -ForegroundColor Yellow; Write-RunLog "WARNING: $m" }
 function Write-Err2  { param([string]$m) Write-Host "Error: $m" -ForegroundColor Red; Write-RunLog "ERROR: $m" }
 
@@ -393,6 +393,7 @@ function Main {
         $totalItems += $acc.items.Count
         $outFile = Join-Path $SCRIPT_DIR ("scler_receipts-items-{0}.txt" -f $accId)
         $header = if ($acc.name) { "# Account {0} ({1})" -f $accId, $acc.name } else { "# Account {0}" -f $accId }
+        $note = "# Note: blueprint items from event missions or incomplete logs may be missing."
         $content = @($header) + $acc.items
         $content | Set-Content -LiteralPath $outFile -Encoding UTF8
     }
@@ -401,6 +402,91 @@ function Main {
     $reg.livePath = $livePath
     $reg.logsFolder = $logsFolder
     Save-Registry -Registry $reg
+    # ---------- Write RECEIPTS_ACCOUNT_ID to SCLER.cfg if empty ----------
+    $cfgFile = Join-Path $SCRIPT_DIR 'SCLER.cfg'
+    if (Test-Path -LiteralPath $cfgFile) {
+        $cfgLines = @()
+        try {
+            $cfgLines = [System.IO.File]::ReadAllLines($cfgFile, [System.Text.Encoding]::UTF8)
+        } catch {
+            Write-Warn2 "Warning: Cannot read SCLER.cfg: $_"
+        }
+        $currentId = ''
+        $foundKey = $false
+        foreach ($cl in $cfgLines) {
+            $t = $cl.Trim()
+            if ($t -eq '' -or $t.StartsWith('#') -or $t.StartsWith(';')) { continue }
+            $idx = $t.IndexOf('=')
+            if ($idx -lt 0) { continue }
+            if ($t.Substring(0, $idx).Trim() -ieq 'RECEIPTS_ACCOUNT_ID') {
+                $foundKey = $true
+                $currentId = $t.Substring($idx + 1).Trim()
+                break
+            }
+        }
+        if (-not $foundKey -or $currentId -eq '') {
+            # Pick primary account
+            $primaryId = $null
+            $accIds = @($reg.accounts.Keys)
+            if ($accIds.Count -eq 1) {
+                $primaryId = $accIds[0]
+            } elseif ($accIds.Count -gt 1) {
+                $latestTime = [datetime]::MinValue
+                $latestId = $null
+                if (Test-Path -LiteralPath $logsFolder) {
+                    foreach ($lf in (Get-ChildItem -LiteralPath $logsFolder -Filter '*.log' -File -ErrorAction SilentlyContinue)) {
+                        if ($lf.LastWriteTime -le $latestTime) { continue }
+                        if ($reg.processedLogs.Contains($lf.Name)) {
+                            $logAccId = $reg.processedLogs[$lf.Name].accountId
+                            if ($logAccId -and ($lf.LastWriteTime -gt $latestTime)) {
+                                $latestTime = $lf.LastWriteTime
+                                $latestId = $logAccId
+                            }
+                        }
+                    }
+                }
+                if ($latestId) { $primaryId = $latestId }
+                else { $primaryId = $accIds[0] }
+            }
+            if ($primaryId) {
+                $written = $false
+                for ($attempt = 1; $attempt -le 3; $attempt++) {
+                    try {
+                        $cfg = [System.IO.File]::ReadAllText($cfgFile, [System.Text.Encoding]::UTF8)
+                        if ($cfg -match '(?m)^RECEIPTS_ACCOUNT_ID=.*$') {
+                            $cfg = $cfg -replace '(?m)^RECEIPTS_ACCOUNT_ID=.*$', ('RECEIPTS_ACCOUNT_ID=' + $primaryId)
+                        } else {
+                            $cfg = $cfg.TrimEnd() + "`r`nRECEIPTS_ACCOUNT_ID=" + $primaryId + "`r`n"
+                        }
+                        $enc = New-Object System.Text.UTF8Encoding($false)
+                        [System.IO.File]::WriteAllText($cfgFile, $cfg, $enc)
+                        $written = $true
+                        break
+                    } catch {
+                        Start-Sleep -Seconds 1
+                    }
+                }
+                if ($written) {
+                    $pName = $reg.accounts[$primaryId].name
+                    if ($pName) {
+                        Write-Info "Аccount set: $primaryId ($pName)"
+                    } else {
+                        Write-Info "Аccount set: $primaryId"
+                    }
+                } else {
+                    Write-Warn2 "Failed to write account ID to SCLER.cfg"
+                }
+            }
+        } else {
+            $curName = $null
+            if ($reg.accounts.Contains($currentId)) { $curName = $reg.accounts[$currentId].name }
+            if ($curName) {
+                Write-Info "Active account: $currentId ($curName). Already set, not overwritten."
+            } else {
+                Write-Warn2 "Active account: $currentId. Already set, not overwritten. Account not found in registry."
+            }
+        }
+    }
 
     Write-Info "------------------------------------------------------------"
     Write-Info "Done."

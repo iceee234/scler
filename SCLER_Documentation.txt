@@ -1,7 +1,7 @@
 SCLER - SC Localization Enhancer Russian
 ========================================
 Руководство пользователя
-Документация от: 2026-10-24
+Документация от: 2026-12-30
 
 1. Что делает программа
 -----------------------
@@ -20,6 +20,9 @@ SCLER дополняет русский файл локализации игры Star Citizen полезной
   класса (например, «Охладитель CIV-1A»).
 - Название оружия будет дополнено размером (например, «Omnisky III Cannon (S1)»).
 - Заголовки грузовых миссий будут упрощены и дополнены.
+- Обработка игровых логов: автоматическое определение полученных чертежей
+  (список чертежей доступен пользователю в файле scler_receipts-items-*.txt)
+- В списках чертежей появятся маркеры [+] (чертёж получен) и [-] (не получен).
 - Возможность добавления пользовательских заметок к миссиям.
 - Возможность замены любых строк через пользовательский словарь.
 - Названия ракет и торпед будут дополнены типом головки
@@ -70,6 +73,8 @@ SCLER дополняет русский файл локализации игры Star Citizen полезной
 4) При первом запуске SCLER скачает STAR, который проведёт
    начальную настройку путей к игре и скачает файл локализации global.ini.
 5) Дождитесь завершения обработки, нажмите любую клавишу.
+6) При обработке логов откроется отдельное окно парсера, который извлечет полученные вами роецепты предметов — дождитесь его завершения. 
+После повторного старта SCLER информация будет добавлена в игру.
 
 Дополнительные ключи запуска:
   -?, -h, --help  Показать справку.
@@ -86,6 +91,12 @@ SCLER дополняет русский файл локализации игры Star Citizen полезной
   SCLER.bat
   SCLER.bat "D:\Games\RSI\StarCitizen\LIVE\data\Localization\korean_(south_korea)\global.ini"
   SCLER.bat -s
+
+Парсер логов можно запустить отдельно в окне PowerShell для получения текстового списка рецептов из логов:
+
+    powershell -ExecutionPolicy Bypass -File scler_receipts.ps1
+
+Результат сохраняется в файл scler_receipts-items-<ID>.txt.
 
 4. Как программа находит global.ini
 ------------------------------------
@@ -105,6 +116,7 @@ SCLER дополняет русский файл локализации игры Star Citizen полезной
 - SCLER.bat — основной запускаемый файл.
 - scler.ps1 — основной скрипт обработки.
 - scler_tables.ps1 — справочник программы.
+- scler_receipts.ps1 — парсер игровых логов (полученные чертежи)
 - urls.cfg — служебный файл с адресами для загрузки данных.
 - _updater.bat — служебный файл автообновления.
 - user_notes.ini — пользовательские заметки к миссиям.
@@ -148,6 +160,8 @@ USE_COLOR_TAGS         Цветные теги предметов (1=вкл, 0=выкл)                   
 USE_USER_NOTES         Пользовательские заметки (1=вкл, 0=выкл)                  0
 USE_USER_DICT          Пользовательский словарь замен (1=вкл, 0=выкл)            0
 USE_STAR               Интеграция со STAR (1=вкл, 0=выкл)                        1
+USE_LOG_PARSING        Обработка игровых логов (1=вкл, 0=выкл)                   1
+RECEIPTS_ACCOUNT_ID    ID активного профиля (для обработки логов)                пусто
 USE_AUTO_UPDATE        Автообновление SCLER (1=вкл, 0=выкл)                      0
 USE_MINING             Модуль майнинга (1=вкл, 0=выкл)                           1
 COLOR_TAGS_BLUE        Слова для синего тега (через ;)                           пусто
@@ -175,35 +189,33 @@ TITLE_FORMAT           Формат заголовков грузовых миссий (1-6)                  
 ----------------------------
 
 -- Основной запуск --
+-- Основной запуск --
 
-SCLER v1.15
-Reputation Awarded module is disabled.
-Scenario Progress Points module is disabled.
-User Notes module is disabled.
-User Dict module is disabled.
+SCLER v1.20
 SCLER: Running STAR v1.0.3...
 STAR completed.
 
 Using global.ini from STAR download: "C:\...\global.ini"
-Downloading contracts.ini...
+Using contracts.ini from local file.
 Downloading ordnance.ini...
 Downloading mining.ini...
-scler.ps1 v1.15
+scler.ps1 v1.20
 Using cargo titles format: Direction | Rank | Haul
 
-Ordnance replaced:     136
+Ordnance replaced:     121
 Color Tags added:      2
-BP Markers added:      304
-Descriptions added:    276 BP (1 Repeat Only), 40 MBP, 680 reputation, 75 SPP,
-                       144 regional variants, 1632 item types,
-                       892 module classes, 369 weapon sizes, 30 cargo titles
+BP Markers added:      382
+Descriptions added:    334 BP (4 Repeat Only), 61 MBP, 954 reputation,
+                       49 SPP, 159 regional variants, 1750 item types,
+                       892 module classes, 405 weapon sizes, 36 cargo titles
 Mining replaced:       29
-User data added:       1 notes, 3 dict
-Total processed:       90121 lines, 3718 replacements, 1269 modified lines
-
-Backup: C:\...\global.ini.noblueprints.bak
+User data added:       1 notes, 1 dict
+Total processed:       94907 lines, 4284 replacements, 1589 modified lines
+User iceee23 (00055) received 279 blueprint receipts
 Done.
+Starting log parser...
 Starting RSI Launcher...
+This window will close in 15 seconds...
 
 -- Запуск с ключом -s --
 
@@ -224,6 +236,10 @@ Restored global.ini from backup.
 -- Если файл уже обработан --
 
 No modifications were necessary or possible. File global.ini kept unchanged.
+
+-- Если в логах обнаружены рецепты разных пользователей --
+
+Warning: New account detected: 0000001 (testaccount). Not applied to global.ini. Set account ID in SCLER.cfg to switch.
 
 ---
 
